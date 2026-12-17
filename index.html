@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TrailOps — Autonomous Ops Desk</title>
+<style>
+  :root{
+    --bg:#0d1420; --panel:#131e30; --panel2:#0f1929; --line:#24344d;
+    --text:#e8eef7; --muted:#93a5bd; --gold:#c9a227; --gold2:#e6c65c;
+    --ok:#3fb97f; --warn:#e0a63c; --bad:#e05c5c;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font:14px/1.55 "Segoe UI",system-ui,sans-serif}
+  header{padding:28px 24px 8px;max-width:1180px;margin:0 auto}
+  h1{margin:0;font-size:30px;letter-spacing:.02em}
+  h1 .accent{color:var(--gold2)}
+  .sub{color:var(--muted);max-width:760px;margin-top:6px}
+  main{max-width:1180px;margin:0 auto;padding:16px 24px 40px;display:grid;grid-template-columns:340px 1fr;gap:16px}
+  @media (max-width:900px){main{grid-template-columns:1fr}}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px}
+  .panel h2{margin:0 0 10px;font-size:13px;letter-spacing:.12em;text-transform:uppercase;color:var(--gold2)}
+  button{background:var(--gold);color:#141414;border:0;border-radius:8px;padding:10px 18px;font-weight:700;cursor:pointer}
+  button:disabled{opacity:.45;cursor:default}
+  .stats{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
+  .stat{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:8px 12px;min-width:86px}
+  .stat b{display:block;font-size:20px}
+  .stat span{color:var(--muted);font-size:11px;letter-spacing:.06em;text-transform:uppercase}
+  .item{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:8px;background:var(--panel2)}
+  .item .id{color:var(--gold2);font-weight:700}
+  .badge{float:right;font-size:11px;padding:2px 8px;border-radius:99px;border:1px solid var(--line);color:var(--muted)}
+  .badge.done{color:var(--ok);border-color:var(--ok)}
+  .badge.escalated{color:var(--warn);border-color:var(--warn)}
+  .badge.failed{color:var(--bad);border-color:var(--bad)}
+  .badge.working{color:var(--gold2);border-color:var(--gold)}
+  #trace{font-family:ui-monospace,Consolas,monospace;font-size:12px;max-height:560px;overflow:auto}
+  #trace div{padding:3px 0;border-bottom:1px dashed #1d2c44;white-space:pre-wrap;word-break:break-word}
+  #trace .actor{color:var(--gold2)}
+  #trace .esc{color:var(--warn)} #trace .err{color:var(--bad)} #trace .okc{color:var(--ok)}
+  .note{color:var(--muted);font-size:12px}
+  footer{max-width:1180px;margin:0 auto;padding:0 24px 28px;color:var(--muted);font-size:12px}
+  code{background:#0a1220;border:1px solid var(--line);border-radius:4px;padding:1px 5px}
+</style>
+</head>
+<body>
+<header>
+  <h1>TrailOps <span class="accent">— Autonomous Ops Desk</span></h1>
+  <p class="sub">Six specialised agents triage, investigate, plan, guardrail-check, execute and audit an
+  operations queue — escalating to humans only when policy demands it. Every step lands in a
+  hash-chained audit ledger. This page runs the real pipeline in your browser: no server, no API key.</p>
+  <button id="run">▶ Run the shift (8 work items)</button>
+  <div class="stats">
+    <div class="stat"><b id="s-done">–</b><span>Done</span></div>
+    <div class="stat"><b id="s-esc">–</b><span>Escalated</span></div>
+    <div class="stat"><b id="s-failed">–</b><span>Failed</span></div>
+    <div class="stat"><b id="s-ledger">–</b><span>Ledger entries</span></div>
+    <div class="stat"><b id="s-chain">–</b><span>Chain</span></div>
+  </div>
+</header>
+<main>
+  <section class="panel">
+    <h2>Work queue</h2>
+    <div id="queue"></div>
+    <p class="note">Seeded so one run exercises every path: routine fast paths, a runbook hit,
+    a production-data escalation (P1), a prior-decision conflict (P2), and a flaky tool that
+    forces the retry policy.</p>
+  </section>
+  <section class="panel">
+    <h2>Live agent trace — audit ledger</h2>
+    <div id="trace"><div class="note">Press “Run the shift”. Each line is one ledger entry, hash-chained to the previous one.</div></div>
+  </section>
+</main>
+<footer>
+  Same core runs in Node: <code>npm test</code> (8 tests) · <code>npm run demo</code> (terminal trace) ·
+  <code>npm run serve</code> (this page locally). Agents: Triage → Evidence → Planner → Critic (guardrails) → Executor → Auditor.
+</footer>
+<script type="module">
+  import { TrailOps } from "./src/engine.js";
+  import { WORK_ITEMS, KNOWLEDGE_BASE } from "./src/seed.js";
+
+  const queueEl = document.getElementById("queue");
+  const traceEl = document.getElementById("trace");
+  const badges = new Map();
+  for (const item of WORK_ITEMS) {
+    const div = document.createElement("div");
+    div.className = "item";
+    div.innerHTML = `<span class="badge">queued</span><span class="id">${item.id}</span> — ${item.title}`;
+    queueEl.appendChild(div);
+    badges.set(item.id, div.querySelector(".badge"));
+  }
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  document.getElementById("run").addEventListener("click", async (ev) => {
+    ev.target.disabled = true;
+    traceEl.innerHTML = "";
+    const pending = [];
+    const ops = new TrailOps({
+      items: WORK_ITEMS, kb: KNOWLEDGE_BASE,
+      onEvent(e) { pending.push(e); },
+    });
+    // Run synchronously, then replay the events with a readable cadence.
+    const { summary } = ops.runAll();
+    for (const e of pending) {
+      if (e.type === "state") {
+        const b = badges.get(e.itemId);
+        if (b) { b.textContent = e.state; b.className = "badge working"; }
+      } else if (e.type === "ledger") {
+        const en = e.entry;
+        const cls = en.action.includes("escalat") ? "esc" : en.action.includes("error") || en.action.includes("failed") ? "err" : en.action.includes("done") || en.action.includes("verify") ? "okc" : "";
+        const div = document.createElement("div");
+        div.innerHTML = `#${String(en.seq).padStart(3, "0")} [${en.itemId}] <span class="actor">${en.actor}</span> :: <span class="${cls}">${en.action}</span> — ${en.detail} <span style="color:#5b6f8c">(hash ${en.hash})</span>`;
+        traceEl.appendChild(div);
+        traceEl.scrollTop = traceEl.scrollHeight;
+        await sleep(45);
+      }
+    }
+    for (const [id, b] of badges) {
+      const st = ops.states.get(id);
+      b.textContent = st; b.className = "badge " + st;
+    }
+    document.getElementById("s-done").textContent = summary.done;
+    document.getElementById("s-esc").textContent = summary.escalated;
+    document.getElementById("s-failed").textContent = summary.failed;
+    document.getElementById("s-ledger").textContent = summary.ledgerEntries;
+    document.getElementById("s-chain").textContent = summary.ledgerValid ? "intact ✓" : "BROKEN";
+  });
+</script>
+</body>
+</html>

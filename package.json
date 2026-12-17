@@ -1,0 +1,1 @@
+{"description":"TrailOps — an autonomous multi-agent operations desk with guardrails and a hash-chained audit ledger. Zero dependencies, runs offline.","license":"MIT","name":"trailops","scripts":{"demo":"node src/run-demo.mjs","serve":"node src/server.mjs","test":"node --test test/engine.test.mjs"},"type":"module","version":"1.0.0"}
